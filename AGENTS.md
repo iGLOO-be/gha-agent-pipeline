@@ -128,3 +128,9 @@ When the agent runs in the code-review phase (`/agent code-review` on a pull req
 - Do not merge the two axes or pick a single overall winner.
 - Do not emit `### Run metrics` or `### Run friction`; the runner injects those at the end of the review body.
 - Do not promise future agent work; humans can follow up with `/agent fix` on the PR.
+
+## Rule table
+
+| Rule                                                                                    | Enforced by                                                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A code-review run that posts no review fails the job and posts an agent-failed comment. | `ensureReviewPosted` throws when `submitReview` was not called and the session text has no `## Walkthrough` or `## Standards` section. `code-review.ts` reports that error and rethrows. `code-review-pr-opened.test.ts` rejects the streetfundraising-app#746 output. |
