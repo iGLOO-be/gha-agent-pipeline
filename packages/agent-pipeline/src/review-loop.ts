@@ -193,10 +193,10 @@ export async function buildChainedReviewFixFeedback(
 }
 
 /**
- * Continue the review loop after a code-review run. `code-review.ts` always
- * calls this (even when the review could not be posted), so the
- * `review.posted` guard below is the single source of truth for the
- * "review not posted" stop condition.
+ * Continue the review loop after a posted code review. An unpublished
+ * review never reaches this function: `ensureReviewPosted` throws and
+ * `code-review.ts` reports the phase failure. The `review.posted` guard
+ * below still refuses a follow-up when a caller passes an unpublished review.
  *
  * `round` is a 0-based code-review round index: review-fix is dispatched while
  * `round < max_rounds`, so `max_rounds: 3` allows fixes after rounds 0–2.
