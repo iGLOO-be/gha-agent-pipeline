@@ -319,6 +319,14 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
         isNonFastForwardPushRejection("fatal: Authentication failed"),
       ).toBe(false);
     });
+
+    it("does not treat stale-info or other rejected-ref failures as non-fast-forward", () => {
+      expect(
+        isNonFastForwardPushRejection(
+          "! [rejected] feature/x -> feature/x (stale info)\nerror: failed to push some refs",
+        ),
+      ).toBe(false);
+    });
   });
 
   describe("configuration", () => {
@@ -366,7 +374,9 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
       await pushBranch("feature/x");
 
       expect(runShellSpy).toHaveBeenCalledTimes(1);
-      expect(runShellSpy).toHaveBeenCalledWith("git push -u origin feature/x");
+      expect(runShellSpy).toHaveBeenCalledWith(
+        'git push -u origin "feature/x"',
+      );
     });
 
     it("retries on transient network errors then succeeds", async () => {
@@ -407,23 +417,16 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
       expect(runShellSpy).toHaveBeenCalledTimes(3);
     });
 
-    it("handles non-fast-forward: fetch, retry push, then force-with-lease", async () => {
+    it("handles non-fast-forward: fetch, integrate remote, retry push", async () => {
+      const rejection =
+        "! [rejected]        feature/x -> feature/x (non-fast-forward)";
+
       runShellSpy
         .mockResolvedValueOnce(
-          makeShellResult({
-            exitCode: 1,
-            stderr:
-              "! [rejected]        feature/x -> feature/x (non-fast-forward)",
-          }),
+          makeShellResult({ exitCode: 1, stderr: rejection }),
         )
         .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
-        .mockResolvedValueOnce(
-          makeShellResult({
-            exitCode: 1,
-            stderr:
-              "! [rejected]        feature/x -> feature/x (non-fast-forward)",
-          }),
-        )
+        .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
         .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }));
 
       await pushBranch("feature/x");
@@ -431,31 +434,32 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
       expect(runShellSpy).toHaveBeenCalledTimes(4);
       expect(runShellSpy).toHaveBeenNthCalledWith(
         1,
-        "git push -u origin feature/x",
+        'git push -u origin "feature/x"',
       );
       expect(runShellSpy).toHaveBeenNthCalledWith(
         2,
-        "git fetch origin feature/x",
+        'git fetch origin "feature/x"',
       );
       expect(runShellSpy).toHaveBeenNthCalledWith(
         3,
-        "git push -u origin feature/x",
+        'git merge --no-edit "origin/feature/x"',
       );
       expect(runShellSpy).toHaveBeenNthCalledWith(
         4,
-        "git push -u origin feature/x --force-with-lease",
+        'git push -u origin "feature/x"',
       );
       expect(mockSleep).not.toHaveBeenCalled();
     });
 
     it("handles Git 2.55 fetch-first rejection (foldio run 48287214872)", async () => {
       const branch = "v4.55/fix/CU-12418agny9a/folder-summary-print-shortcut";
-      const pushCmd = `git push -u origin ${branch}`;
+      const pushCmd = `git push -u origin ${JSON.stringify(branch)}`;
 
       runShellSpy
         .mockResolvedValueOnce(
           makeShellResult({ exitCode: 1, stderr: GIT_255_FETCH_FIRST_STDERR }),
         )
+        .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
         .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
         .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }));
 
@@ -464,10 +468,69 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
       expect(runShellSpy).toHaveBeenNthCalledWith(1, pushCmd);
       expect(runShellSpy).toHaveBeenNthCalledWith(
         2,
-        `git fetch origin ${branch}`,
+        `git fetch origin ${JSON.stringify(branch)}`,
       );
-      expect(runShellSpy).toHaveBeenNthCalledWith(3, pushCmd);
+      expect(runShellSpy).toHaveBeenNthCalledWith(
+        3,
+        `git merge --no-edit ${JSON.stringify(`origin/${branch}`)}`,
+      );
+      expect(runShellSpy).toHaveBeenNthCalledWith(4, pushCmd);
+      expect(runShellSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it("throws when the pre-retry fetch fails", async () => {
+      runShellSpy
+        .mockResolvedValueOnce(
+          makeShellResult({ exitCode: 1, stderr: GIT_255_FETCH_FIRST_STDERR }),
+        )
+        .mockResolvedValueOnce(
+          makeShellResult({
+            exitCode: 128,
+            stderr: "fatal: couldn't find remote ref",
+          }),
+        );
+
+      await expect(pushBranch("feature/x")).rejects.toThrow(
+        /git fetch origin feature\/x failed before push retry/,
+      );
+      expect(runShellSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("throws when the fetched remote ref cannot be integrated", async () => {
+      runShellSpy
+        .mockResolvedValueOnce(
+          makeShellResult({ exitCode: 1, stderr: GIT_255_FETCH_FIRST_STDERR }),
+        )
+        .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
+        .mockResolvedValueOnce(
+          makeShellResult({
+            exitCode: 1,
+            stderr: "CONFLICT (content): Merge conflict in app.txt",
+          }),
+        );
+
+      await expect(pushBranch("feature/x")).rejects.toThrow(
+        /git push was rejected and origin\/feature\/x could not be integrated/,
+      );
       expect(runShellSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it("throws when the retry push after integration also fails", async () => {
+      const rejection =
+        "! [rejected]        feature/x -> feature/x (non-fast-forward)";
+
+      runShellSpy
+        .mockResolvedValueOnce(
+          makeShellResult({ exitCode: 1, stderr: rejection }),
+        )
+        .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
+        .mockResolvedValueOnce(makeShellResult({ exitCode: 0 }))
+        .mockResolvedValueOnce(
+          makeShellResult({ exitCode: 1, stderr: rejection }),
+        );
+
+      await expect(pushBranch("feature/x")).rejects.toThrow(/git push failed:/);
+      expect(runShellSpy).toHaveBeenCalledTimes(4);
     });
 
     it("throws immediately for non-retriable errors (non-network)", async () => {
