@@ -77,6 +77,49 @@ function isNetworkPushError(stderr: string): boolean {
   return NETWORK_ERROR_PATTERN.test(stderr);
 }
 
+/**
+ * Git versions differ in wording: 2.55+ often uses `(fetch first)` instead of
+ * `(non-fast-forward)` in the rejected ref line.
+ */
+export function isNonFastForwardPushRejection(stderr: string): boolean {
+  if (stderr.includes("non-fast-forward")) {
+    return true;
+  }
+  if (stderr.includes("(fetch first)")) {
+    return true;
+  }
+  if (
+    stderr.includes("! [rejected]") &&
+    stderr.includes("failed to push some refs")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function recoverPushAfterRemoteRejection(
+  branch: string,
+  pushCommand: string,
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const fetch = await runShell(`git fetch origin ${branch}`);
+  if (fetch.exitCode !== 0) {
+    throw new Error(
+      `git fetch origin ${branch} failed before push retry: ${fetch.stderr || fetch.stdout}`,
+    );
+  }
+
+  let push = await runShell(pushCommand);
+  if (push.exitCode === 0) {
+    return push;
+  }
+
+  if (isNonFastForwardPushRejection(push.stderr)) {
+    push = await runShell(`${pushCommand} --force-with-lease`);
+  }
+
+  return push;
+}
+
 export async function pushBranch(branch: string): Promise<void> {
   const pushCommand = `git push -u origin ${branch}`;
   const maxAttempts = getPushMaxAttempts();
@@ -89,7 +132,7 @@ export async function pushBranch(branch: string): Promise<void> {
   while (
     attempts < maxAttempts &&
     push.exitCode !== 0 &&
-    !push.stderr.includes("non-fast-forward") &&
+    !isNonFastForwardPushRejection(push.stderr) &&
     isNetworkPushError(push.stderr)
   ) {
     await sleep(baseDelayMs * 2 ** (attempts - 1));
@@ -97,8 +140,8 @@ export async function pushBranch(branch: string): Promise<void> {
     attempts += 1;
   }
 
-  if (push.exitCode !== 0 && push.stderr.includes("non-fast-forward")) {
-    push = await runShell(`${pushCommand} --force-with-lease`);
+  if (push.exitCode !== 0 && isNonFastForwardPushRejection(push.stderr)) {
+    push = await recoverPushAfterRemoteRejection(branch, pushCommand);
     if (push.exitCode !== 0) {
       throw new Error(`git push failed: ${push.stderr}`);
     }
