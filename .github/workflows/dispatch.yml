@@ -30,7 +30,10 @@ jobs:
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)
       ) || (
         github.event_name == 'issue_comment' &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        (
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) ||
+          github.event.comment.user.login == 'cursor[bot]'
+        ) &&
         (
           contains(github.event.comment.body || '', '/agent ask') ||
           contains(github.event.comment.body || '', '/agent plan') ||
@@ -91,6 +94,16 @@ jobs:
               truncateReviewFixFeedbackForDispatch
             } = require('./_gha-agent-pipeline-dispatch/.github/scripts/truncate-review-fix-feedback.cjs')
             const allowed = ['OWNER', 'MEMBER', 'COLLABORATOR']
+            // issue_comment only. Submitted reviews stay association-only.
+            const allowedCommentLogins = ['cursor[bot]']
+
+            function isAllowedIssueCommentAuthor(authorAssociation, authorLogin) {
+              return (
+                allowed.includes(authorAssociation) ||
+                allowedCommentLogins.includes(authorLogin)
+              )
+            }
+
             const owner = context.repo.owner
             const repo = context.repo.repo
             const consumerRef = context.payload.repository.default_branch
@@ -354,9 +367,11 @@ jobs:
               const body = (context.payload.comment.body || '').trim()
               const isPullRequest = Boolean(context.payload.issue.pull_request)
               const authorAssociation = context.payload.comment.author_association
+              const authorLogin =
+                context.payload.comment.user && context.payload.comment.user.login
               const agentCommands = await loadAgentCommands()
 
-              if (!allowed.includes(authorAssociation)) {
+              if (!isAllowedIssueCommentAuthor(authorAssociation, authorLogin)) {
                 core.info(`Skipping workflow: author association ${authorAssociation} not allowed`)
                 return
               }
