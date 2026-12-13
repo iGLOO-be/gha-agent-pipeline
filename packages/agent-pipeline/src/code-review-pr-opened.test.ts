@@ -124,19 +124,21 @@ describe("PR-opened review publication", () => {
     expect(publishedBody()).toBe(`<!-- agent-code-review -->\n${WALKTHROUGH}`);
   });
 
-  it("does not write agent-pr-opened-review when the fallback publishes no review", async () => {
+  it("fails when the session ends without submitReview and without a review section", async () => {
     vi.stubEnv("PR_OPENED_REVIEW", "true");
     const { octokit, publishedBody } = octokitCapturingReviewBody();
     const review = unpublishedReview();
 
-    await ensureReviewPosted(
-      octokit,
-      "igloo",
-      "gha-agent-pipeline",
-      88,
-      "The model finished without a review section.",
-      review,
-    );
+    await expect(
+      ensureReviewPosted(
+        octokit,
+        "igloo",
+        "gha-agent-pipeline",
+        88,
+        "The model finished without a review section.",
+        review,
+      ),
+    ).rejects.toThrow(/without submitReview/);
 
     expect(review.posted).toBe(false);
     expect(publishedBody()).toBeUndefined();

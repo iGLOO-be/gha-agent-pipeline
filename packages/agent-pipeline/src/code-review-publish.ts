@@ -35,10 +35,9 @@ export async function ensureReviewPosted(
 
   const parsed = parseReviewFromOutput(outputText);
   if (!parsed) {
-    console.warn(
+    throw new Error(
       "Agent session ended without submitReview and no ## Standards section found in output.",
     );
-    return;
   }
 
   const markedBody = markPublishedCodeReview(parsed.body);
