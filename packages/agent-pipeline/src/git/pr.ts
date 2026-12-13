@@ -77,8 +77,55 @@ function isNetworkPushError(stderr: string): boolean {
   return NETWORK_ERROR_PATTERN.test(stderr);
 }
 
+/**
+ * Git versions differ in wording: 2.55+ often uses `(fetch first)` instead of
+ * `(non-fast-forward)` in the rejected ref line.
+ *
+ * Only the ref-rejection wordings that mean "the remote ref is not an ancestor
+ * of our tip" are matched. Broader `! [rejected]` / `failed to push some refs`
+ * matching would also swallow `(stale info)` and tag clobber rejections.
+ */
+export function isNonFastForwardPushRejection(stderr: string): boolean {
+  return (
+    stderr.includes("non-fast-forward") || stderr.includes("(fetch first)")
+  );
+}
+
+/**
+ * Single quoting rule for branch/ref interpolation into `/bin/bash` commands.
+ */
+function quoteGitRef(ref: string): string {
+  return JSON.stringify(ref);
+}
+
+async function recoverPushAfterRemoteRejection(
+  branch: string,
+  pushCommand: string,
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const fetch = await runShell(`git fetch origin ${quoteGitRef(branch)}`);
+  if (fetch.exitCode !== 0) {
+    throw new Error(
+      `git fetch origin ${branch} failed before push retry: ${fetch.stderr || fetch.stdout}`,
+    );
+  }
+
+  // Do not force after fetching: the lease is now fresh, so --force-with-lease
+  // would silently drop commits pushed to this branch since our checkout.
+  // Integrate the fetched commits instead, then retry a plain push.
+  const integrate = await runShell(
+    `git merge --no-edit ${quoteGitRef(`origin/${branch}`)}`,
+  );
+  if (integrate.exitCode !== 0) {
+    throw new Error(
+      `git push was rejected and origin/${branch} could not be integrated: ${integrate.stderr || integrate.stdout}`,
+    );
+  }
+
+  return runShell(pushCommand);
+}
+
 export async function pushBranch(branch: string): Promise<void> {
-  const pushCommand = `git push -u origin ${branch}`;
+  const pushCommand = `git push -u origin ${quoteGitRef(branch)}`;
   const maxAttempts = getPushMaxAttempts();
   const baseDelayMs = getPushRetryBaseDelayMs();
 
@@ -89,7 +136,7 @@ export async function pushBranch(branch: string): Promise<void> {
   while (
     attempts < maxAttempts &&
     push.exitCode !== 0 &&
-    !push.stderr.includes("non-fast-forward") &&
+    !isNonFastForwardPushRejection(push.stderr) &&
     isNetworkPushError(push.stderr)
   ) {
     await sleep(baseDelayMs * 2 ** (attempts - 1));
@@ -97,8 +144,8 @@ export async function pushBranch(branch: string): Promise<void> {
     attempts += 1;
   }
 
-  if (push.exitCode !== 0 && push.stderr.includes("non-fast-forward")) {
-    push = await runShell(`${pushCommand} --force-with-lease`);
+  if (push.exitCode !== 0 && isNonFastForwardPushRejection(push.stderr)) {
+    push = await recoverPushAfterRemoteRejection(branch, pushCommand);
     if (push.exitCode !== 0) {
       throw new Error(`git push failed: ${push.stderr}`);
     }
