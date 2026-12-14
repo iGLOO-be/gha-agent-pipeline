@@ -55,7 +55,7 @@ jobs:
     #   runner: blacksmith-2vcpu-ubuntu-2404
 ```
 
-**Dispatch filtering (v0.2.2+):** `dispatch.yml` skips its job (no runner allocated) unless the triggering comment or review contains an allowed `/agent` slash command from an `OWNER`, `MEMBER`, or `COLLABORATOR`. Consumers do not need to duplicate this `if` in `agent.yml`; bumping `dispatch.yml` is enough. The parent **Agent pipeline** workflow run still appears on every `issue_comment` / `pull_request_review` (GitHub has no body filter on `on:`), but dispatch minutes are not consumed on no-op events.
+**Dispatch filtering (v0.2.2+):** `dispatch.yml` skips its job (no runner allocated) unless the triggering comment or review contains an allowed `/agent` slash command from an `OWNER`, `MEMBER`, or `COLLABORATOR`. An `issue_comment` whose author login is exactly `cursor[bot]` is also accepted (this login exception is not in the v0.3.7 tag); other `NONE` authors, including `coderabbitai[bot]`, are not. Submitted reviews stay limited to `OWNER`, `MEMBER`, and `COLLABORATOR`. Consumers do not need to duplicate this `if` in `agent.yml`; bumping `dispatch.yml` is enough. The parent **Agent pipeline** workflow run still appears on every `issue_comment` / `pull_request_review` (GitHub has no body filter on `on:`), but dispatch minutes are not consumed on no-op events.
 
 **Dispatch scripts (v0.3.1+):** configurable slash parsing uses `.github/scripts/*.cjs` from the **pinned library ref** (`job.workflow_repository` / `job.workflow_sha`). Consumers do **not** copy those files into their own repo.
 
